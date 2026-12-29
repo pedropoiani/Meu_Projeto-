@@ -1,36 +1,74 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { BotaoSair, Campo, Carregando, Confirmar, Erro, Escolha, Pendente, Tanque, Topo } from '../componentes'
+import { Caminhao } from '../Caminhao'
+import {
+  BotaoSair, Campo, Carga, Carregando, Confirmar, Erro, Opcoes, Pendente, ResumoDaCarga, Topo, Voltar, useTitulo,
+} from '../componentes'
 import {
   DIAS_OFFLINE, alterarRota, criarRota, excluirRota, refRota, useColetasDaRota, useDocumento, useRotas, type Item,
 } from '../dados'
-import { TIPOS_ROTA, dataBr, lerInteiro, numero, type Coleta, type Rota } from '../dominio'
+import { TIPOS_ROTA, dataBr, dataLocal, diaEMes, lerInteiro, numero, resumir, type Coleta, type Rota } from '../dominio'
 import { useDadosMotorista } from '../sessao'
 
 export function ListaDeRotas({ uid }: { uid: string }) {
+  useTitulo('Minhas rotas')
   const { rotas, coletas, carregando, erro } = useDadosMotorista()
   const [data, setData] = useState('')
+  const hoje = dataLocal()
+  const daRota = (r: Rota) => coletas.filter((c) => c.rotaId === r.id)
+  // A rota iniciada por último hoje é a que está em andamento.
+  const atual = rotas.filter((r) => r.data === hoje).sort((a, b) => b.criadoEm.toMillis() - a.criadoEm.toMillis())[0]
+  const outras = rotas.filter((r) => r !== atual)
   return (
     <>
-      <Topo titulo="Minhas rotas" acoes={<BotaoSair />} />
-      <main>
-        <BuscaPorData data={data} mudar={setData} />
-        {data ? <RotasDoDia uid={uid} data={data} /> : (
+      <header className="cena">
+        <div className="topo-linha">
+          <img src="/icone-192.png" alt="Elite Leitera" width="44" height="44" />
+          <BotaoSair />
+        </div>
+        {carregando ? <Carregando /> : atual ? (
           <>
-            <Erro>{erro}</Erro>
-            {carregando ? <Carregando /> : !erro && !rotas.length ? (
-              <p className="vazio">Nenhuma rota nos últimos {DIAS_OFFLINE} dias. Inicie uma rota para registrar as coletas.</p>
-            ) : (
-              <ul className="lista">
-                {rotas.map((r) => (
-                  <CartaoRota key={r.id} rota={r} coletas={coletas.filter((c) => c.rotaId === r.id)} />
-                ))}
-              </ul>
-            )}
+            <Link to={`/rotas/${atual.id}`} className="cena-rota">
+              <h1>{atual.nome}</h1>
+              <p>{atual.tipo}, hoje</p>
+              <Cena rota={atual} coletas={daRota(atual)} />
+            </Link>
+            <div className="cena-acoes">
+              <Link className="botao claro" to={`/rotas/${atual.id}/coletar`}>Registrar coleta</Link>
+              <Link className="botao contorno" to="/rotas/nova">Iniciar outra rota</Link>
+            </div>
+          </>
+        ) : (
+          <>
+            <h1>Nenhuma rota hoje</h1>
+            <p>Informe o caminhão e comece a coletar.</p>
+            <Caminhao percentual={0} />
+            <div className="cena-acoes"><Link className="botao claro" to="/rotas/nova">Iniciar rota</Link></div>
           </>
         )}
+      </header>
+      <main>
+        <Erro>{erro}</Erro>
+        <div className="titulo-busca">
+          <h2>{data ? 'Rotas do dia' : 'Rotas anteriores'}</h2>
+          <BuscaPorData data={data} mudar={setData} />
+        </div>
+        {data ? <RotasDoDia uid={uid} data={data} /> : !carregando && !erro && (
+          outras.length
+            ? <ul className="historico">{outras.map((r) => <LinhaRota key={r.id} rota={r} coletas={daRota(r)} />)}</ul>
+            : <p className="vazio">Nenhuma outra rota nos últimos {DIAS_OFFLINE} dias.</p>
+        )}
       </main>
-      <div className="rodape"><Link className="botao" to="/rotas/nova">Iniciar rota</Link></div>
+    </>
+  )
+}
+
+function Cena({ rota, coletas }: { rota: Rota; coletas: Coleta[] }) {
+  const r = resumir(rota.capacidade, coletas)
+  return (
+    <>
+      <Caminhao percentual={r.percentual} excedido={r.excesso > 0} />
+      <ResumoDaCarga capacidade={rota.capacidade} coletas={coletas} />
     </>
   )
 }
@@ -38,8 +76,11 @@ export function ListaDeRotas({ uid }: { uid: string }) {
 export function BuscaPorData({ data, mudar }: { data: string; mudar: (d: string) => void }) {
   return (
     <div className="busca">
-      <Campo rotulo="Buscar por data" type="date" value={data} onChange={(e) => mudar(e.target.value)} />
-      {data && <button className="botao secundario" onClick={() => mudar('')}>Limpar</button>}
+      <label>
+        Buscar por data
+        <input type="date" value={data} onChange={(e) => mudar(e.target.value)} />
+      </label>
+      {data && <button className="botao discreto" onClick={() => mudar('')}>Limpar</button>}
     </div>
   )
 }
@@ -56,24 +97,31 @@ export function RotasDoDia({ uid, data }: { uid: string; data: string }) {
       </p>
     )
   }
-  return <ul className="lista">{itens.map((r) => <CartaoRotaComBusca key={r.id} rota={r} />)}</ul>
+  return <ul className="historico">{itens.map((r) => <LinhaRotaComBusca key={r.id} rota={r} />)}</ul>
 }
 
-export function CartaoRotaComBusca({ rota }: { rota: Item<Rota> }) {
+export function LinhaRotaComBusca({ rota }: { rota: Item<Rota> }) {
   const { itens, carregando } = useColetasDaRota(rota)
-  return <CartaoRota rota={rota} coletas={carregando ? undefined : itens} />
+  return <LinhaRota rota={rota} coletas={carregando ? undefined : itens} />
 }
 
-export function CartaoRota({ rota, coletas }: { rota: Item<Rota>; coletas?: Coleta[] }) {
+function LinhaRota({ rota, coletas }: { rota: Item<Rota>; coletas?: Coleta[] }) {
+  const { dia, mes } = diaEMes(rota.data)
   return (
     <li>
-      <Link to={`/rotas/${rota.id}`} className="cartao">
-        <div className="linha">
-          <h2>{rota.nome}</h2>
-          <time dateTime={rota.data}>{dataBr(rota.data)}</time>
+      <Link to={`/rotas/${rota.id}`} className="viagem">
+        <time dateTime={rota.data} aria-label={dataBr(rota.data)}><b>{dia}</b>{mes}</time>
+        <div>
+          <strong>{rota.nome}</strong>
+          <span>{rota.tipo}</span>
+          {rota.pendente && <Pendente />}
         </div>
-        <p className="apoio">{rota.tipo} {rota.pendente && <Pendente />}</p>
-        {coletas && <Tanque capacidade={rota.capacidade} coletas={coletas} />}
+        {coletas && (
+          <div className="viagem-carga">
+            <strong>{numero(resumir(rota.capacidade, coletas).litros)} L</strong>
+            <Carga capacidade={rota.capacidade} coletas={coletas} />
+          </div>
+        )}
       </Link>
     </li>
   )
@@ -87,29 +135,33 @@ export function RotaDetalhe({ admin }: { admin?: boolean }) {
   const { item: rota, carregando, erro } = useDocumento<Rota>(refRota(id!))
   const { itens, carregando: carregandoColetas, erro: erroColetas } = useColetasDaRota(rota)
   const [excluindo, setExcluindo] = useState(false)
-  const voltar = admin && rota ? `/motoristas/${rota.motoristaId}` : '/'
+  useTitulo(rota?.nome ?? 'Rota')
   if (carregando) return <Carregando />
   if (!rota) return <NaoEncontrado oQue="Rota" erro={erro} />
   const coletas = [...itens].sort((a, b) => a.coletadoEm.toMillis() - b.coletadoEm.toMillis())
   return (
     <>
-      <Topo titulo={rota.nome} voltar={voltar} />
+      <header className="cena">
+        <div className="topo-linha"><Voltar para={admin ? `/motoristas/${rota.motoristaId}` : '/'} /></div>
+        <h1>{rota.nome}</h1>
+        <p>{rota.tipo}, {dataBr(rota.data)}, caminhão de {numero(rota.capacidade)} L</p>
+        <Cena rota={rota} coletas={itens} />
+      </header>
       <main>
-        <p className="apoio">{rota.tipo} em {dataBr(rota.data)} {rota.pendente && <Pendente />}</p>
-        {!carregandoColetas && <Tanque capacidade={rota.capacidade} coletas={itens} grande />}
+        {rota.pendente && <Pendente />}
         <Erro>{erroColetas}</Erro>
-        <h2 className="secao">Coletas</h2>
+        <h2>Paradas</h2>
         {carregandoColetas ? <Carregando /> : !coletas.length ? (
-          <p className="vazio">{admin ? 'Nenhuma coleta registrada nesta rota.' : 'Nenhuma coleta ainda. Registre a primeira ao chegar no produtor.'}</p>
+          <p className="vazio">{admin ? 'Nenhuma coleta registrada nesta rota.' : 'Registre a primeira coleta ao chegar no produtor.'}</p>
         ) : (
-          <ul className="lista junta">
+          <ol className="estrada">
             {coletas.map((c) => (
-              <li key={c.id}>
-                <Link to={`/coletas/${c.id}`} className={`coleta ${c.alizarol === 'Aprovado' ? '' : 'recusada'}`}>
-                  <span className="nome">{c.produtor}</span>
-                  <strong>{numero(c.litros)} L</strong>
-                  <span className="apoio">
-                    {hora(c)}
+              <li key={c.id} className={c.alizarol === 'Aprovado' ? '' : 'recusada'}>
+                <Link to={`/coletas/${c.id}`}>
+                  <time>{hora(c)}</time>
+                  <strong>{c.produtor}</strong>
+                  <b>{numero(c.litros)} L</b>
+                  <span className="selos">
                     {c.alizarol !== 'Aprovado' && <span className="selo recusado">Não coletado</span>}
                     {c.retificado && <span className="selo">Retificado</span>}
                     {c.pendente && <Pendente />}
@@ -117,12 +169,12 @@ export function RotaDetalhe({ admin }: { admin?: boolean }) {
                 </Link>
               </li>
             ))}
-          </ul>
+          </ol>
         )}
         {!admin && (
           <div className="acoes">
-            <Link className="botao secundario" to={`/rotas/${rota.id}/editar`}>Editar rota</Link>
-            <button className="botao secundario texto-perigo" onClick={() => setExcluindo(true)}>Excluir rota</button>
+            <Link className="botao discreto" to={`/rotas/${rota.id}/editar`}>Editar rota</Link>
+            <button className="botao discreto texto-perigo" onClick={() => setExcluindo(true)}>Excluir rota</button>
           </div>
         )}
       </main>
@@ -181,8 +233,9 @@ export function RotaForm() {
       <main>
         <form onSubmit={salvar} noValidate>
           <Campo rotulo="Nome da rota" maxLength={40} autoCapitalize="words" value={d.nome} erro={tentou ? erros.nome : ''} onChange={(e) => setD({ ...d, nome: e.target.value })} />
-          <Campo rotulo="Capacidade do caminhão (litros)" inputMode="numeric" maxLength={5} value={d.capacidade} erro={tentou ? erros.capacidade : ''} onChange={(e) => setD({ ...d, capacidade: e.target.value })} />
-          <Escolha rotulo="Tipo de rota" opcoes={TIPOS_ROTA} value={d.tipo} onChange={(e) => setD({ ...d, tipo: e.target.value })} />
+          <Campo rotulo="Capacidade do caminhão" unidade="litros" inputMode="numeric" maxLength={5} value={d.capacidade} erro={tentou ? erros.capacidade : ''} onChange={(e) => setD({ ...d, capacidade: e.target.value })} />
+          <Opcoes rotulo="Tipo de rota" valor={d.tipo} mudar={(tipo) => setD({ ...d, tipo })}
+            opcoes={TIPOS_ROTA.map((t) => ({ valor: t, texto: t.replace('Rota ', '') }))} />
           <button className="botao">{id ? 'Salvar rota' : 'Iniciar rota'}</button>
         </form>
       </main>

@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Campo, Carregando, Confirmar, Escolha, Pendente, Topo } from '../componentes'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Campo, Carregando, Confirmar, Opcoes, Pendente, Topo } from '../componentes'
 import { criarColeta, excluirColeta, refColeta, retificarColeta, useDocumento } from '../dados'
-import { ALIZAROL, TEMPERATURAS, lerDecimal, lerInteiro, numero, type Coleta } from '../dominio'
+import { ALIZAROL, TEMPERATURAS, lerDecimal, lerInteiro, numero, resumir, type Coleta, type Rota } from '../dominio'
+import { useDadosMotorista } from '../sessao'
 import { NaoEncontrado } from './rotas'
 
 export function ColetaDetalhe({ admin }: { admin?: boolean }) {
@@ -12,28 +13,31 @@ export function ColetaDetalhe({ admin }: { admin?: boolean }) {
   const [excluindo, setExcluindo] = useState(false)
   if (carregando) return <Carregando />
   if (!c) return <NaoEncontrado oQue="Coleta" erro={erro} />
+  const aprovado = c.alizarol === 'Aprovado'
   const campos: [string, string][] = [
-    ['Litros', `${numero(c.litros)} L`],
-    ['Alizarol', c.alizarol === 'Aprovado' ? 'Aprovado' : 'Não aprovado (leite não coletado)'],
     ['Temperatura', c.temperatura],
     ['Medida da régua', numero(c.medida)],
-    ['Número da amostra', c.amostra],
     ['Compartimento', c.compartimento],
+    ['Número da amostra', c.amostra],
     ['Data da coleta', c.coletadoEm.toDate().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })],
   ]
   return (
     <>
       <Topo titulo={c.produtor} voltar={`/rotas/${c.rotaId}`} />
       <main>
-        {c.pendente && <p className="ficha-selo"><Pendente /></p>}
+        {c.pendente && <Pendente />}
+        <div className={`resultado ${aprovado ? '' : 'recusado'}`}>
+          <p className="litros">{numero(c.litros)} L</p>
+          <p>{aprovado ? 'Aprovado no alizarol' : 'Não aprovado no alizarol. Leite não coletado.'}</p>
+        </div>
         <dl className="ficha">
           {campos.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
-          {c.retificado && <div className="larga"><dt>Motivo da retificação</dt><dd>{c.observacao}</dd></div>}
+          {c.retificado && <div><dt>Motivo da retificação</dt><dd>{c.observacao}</dd></div>}
         </dl>
         {!admin && (
           <div className="acoes">
-            <Link className="botao secundario" to={`/coletas/${c.id}/retificar`}>Retificar coleta</Link>
-            <button className="botao secundario texto-perigo" onClick={() => setExcluindo(true)}>Excluir coleta</button>
+            <Link className="botao discreto" to={`/coletas/${c.id}/retificar`}>Retificar coleta</Link>
+            <button className="botao discreto texto-perigo" onClick={() => setExcluindo(true)}>Excluir coleta</button>
           </div>
         )}
       </main>
@@ -48,14 +52,25 @@ export function ColetaDetalhe({ admin }: { admin?: boolean }) {
 
 const VAZIO = { produtor: '', amostra: '', medida: '', litros: '', compartimento: '', temperatura: '', alizarol: '', observacao: '' }
 
+/** Diz, antes de salvar, se o leite cabe no caminhão. */
+function prever(rota: Rota | undefined, outras: Coleta[], litros: number | null, alizarol: string) {
+  if (alizarol === 'Não Aprovado') return { texto: 'Fica registrado, mas não entra na carga do caminhão.' }
+  if (!rota || !litros) return null
+  const r = resumir(rota.capacidade, [...outras, { litros, alizarol: 'Aprovado' }])
+  return r.excesso
+    ? { texto: `Passa ${numero(r.excesso)} L da capacidade do caminhão.`, alerta: true }
+    : { texto: `Cabe. Ainda sobram ${numero(r.livre)} L livres.` }
+}
+
 /** Nova coleta em /rotas/:id/coletar; retificação em /coletas/:id/retificar. */
 export function ColetaForm() {
   const { id } = useParams()
-  const retificando = location.pathname.startsWith('/coletas/')
+  const retificando = useLocation().pathname.startsWith('/coletas/')
   const navegar = useNavigate()
   const { item, carregando } = useDocumento<Coleta>(retificando ? refColeta(id!) : null)
   const [d, setD] = useState<typeof VAZIO | null>(retificando ? null : VAZIO)
   const [tentou, setTentou] = useState(false)
+  const { rotas, coletas } = useDadosMotorista()
   useEffect(() => {
     if (item && !d) {
       setD({
@@ -87,6 +102,13 @@ export function ColetaForm() {
     erro: tentou ? erros[k] : '',
     onChange: (e: { target: { value: string } }) => setD({ ...d, [k]: e.target.value }),
   })
+  const escolha = (k: 'alizarol' | 'temperatura') => ({
+    valor: d[k],
+    erro: tentou ? erros[k] : '',
+    mudar: (v: string) => setD({ ...d, [k]: v }),
+  })
+  const rota = rotas.find((r) => r.id === (retificando ? item!.rotaId : id))
+  const previsao = prever(rota, coletas.filter((c) => c.rotaId === rota?.id && c.id !== item?.id), litros, d.alizarol)
   const salvar = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     setTentou(true)
@@ -114,16 +136,20 @@ export function ColetaForm() {
       <main>
         <form onSubmit={salvar} noValidate>
           <Campo rotulo="Produtor" maxLength={40} autoCapitalize="words" {...campo('produtor')} />
-          <Escolha rotulo="Teste de alizarol" opcoes={ALIZAROL} {...campo('alizarol')} />
-          {d.alizarol === 'Não Aprovado' && <p className="aviso">O registro será salvo, mas estes litros não entram na carga do caminhão.</p>}
-          <Escolha rotulo="Temperatura do leite" opcoes={TEMPERATURAS} {...campo('temperatura')} />
-          <div className="dupla">
-            <Campo rotulo="Medida da régua" inputMode="decimal" maxLength={6} {...campo('medida')} />
-            <Campo rotulo="Litros" inputMode="numeric" maxLength={5} {...campo('litros')} />
+          <Opcoes className="alizarol" rotulo="Teste de alizarol" {...escolha('alizarol')} opcoes={[
+            { valor: ALIZAROL[0], texto: 'Aprovado', classe: 'sim' },
+            { valor: ALIZAROL[1], texto: 'Não aprovado', classe: 'nao' },
+          ]} />
+          <Opcoes className="temperaturas" rotulo="Temperatura do leite" {...escolha('temperatura')}
+            opcoes={TEMPERATURAS.map((t) => ({ valor: t, texto: t.replace('°C', '°').replace('Maior que', 'Mais de'), classe: t.length > 5 ? 'larga' : '' }))} />
+          <div>
+            <Campo rotulo="Litros" unidade="L" className="grande" inputMode="numeric" maxLength={5} {...campo('litros')} />
+            {previsao && <p className={`previsao ${previsao.alerta ? 'alerta' : ''}`} role="status">{previsao.texto}</p>}
           </div>
+          <Campo rotulo="Medida da régua" inputMode="decimal" maxLength={6} {...campo('medida')} />
           <div className="dupla">
-            <Campo rotulo="Nº da amostra" inputMode="numeric" maxLength={10} {...campo('amostra')} />
             <Campo rotulo="Compartimento" maxLength={10} {...campo('compartimento')} />
+            <Campo rotulo="Nº da amostra" inputMode="numeric" maxLength={10} {...campo('amostra')} />
           </div>
           {retificando && <Campo rotulo="Motivo da retificação" maxLength={200} {...campo('observacao')} />}
           <button className="botao">{retificando ? 'Salvar retificação' : 'Salvar coleta'}</button>

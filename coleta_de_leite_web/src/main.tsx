@@ -1,7 +1,4 @@
-import '@fontsource/barlow/latin-400.css'
-import '@fontsource/barlow/latin-600.css'
-import '@fontsource/barlow-semi-condensed/latin-600.css'
-import '@fontsource/barlow-semi-condensed/latin-700.css'
+import '@fontsource-variable/archivo/wdth.css'
 import './estilo.css'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'

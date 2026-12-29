@@ -6,32 +6,55 @@ import {
 } from '../dados'
 import type { Usuario } from '../dominio'
 import { criarContaDeMotorista, mensagemDeErro } from '../firebase'
-import { BuscaPorData, CartaoRotaComBusca, NaoEncontrado, RotasDoDia } from './rotas'
+import { BuscaPorData, LinhaRotaComBusca, NaoEncontrado, RotasDoDia } from './rotas'
 
 export function Motoristas() {
   const { itens, carregando, erro } = useMotoristas()
-  const ordenados = [...itens].sort((a, b) => Number(a.ativo) - Number(b.ativo) || a.nome.localeCompare(b.nome))
+  const [busca, setBusca] = useState('')
+  const termo = busca.trim().toLowerCase()
+  const achados = itens
+    .filter((m) => `${m.nome} ${m.matricula} ${m.email}`.toLowerCase().includes(termo))
+    .sort((a, b) => a.nome.localeCompare(b.nome))
+  const semAcesso = achados.filter((m) => !m.ativo)
+  const ativos = achados.filter((m) => m.ativo)
   return (
     <>
       <Topo titulo="Motoristas" acoes={<BotaoSair />} />
       <main>
         <Erro>{erro}</Erro>
-        <Link className="botao encaixado" to="/motoristas/novo">Cadastrar motorista</Link>
-        {carregando ? <Carregando /> : !itens.length && !erro ? <p className="vazio">Nenhum motorista cadastrado.</p> : (
-          <ul className="lista junta">
-            {ordenados.map((m) => (
-              <li key={m.id}>
-                <Link to={`/motoristas/${m.id}`} className="coleta">
-                  <span className="nome">{m.nome}</span>
-                  <span>{m.matricula ? `Matrícula ${m.matricula}` : 'Sem matrícula'}</span>
-                  <span className="apoio">{m.email} {!m.ativo && <span className="selo recusado">Sem acesso</span>}</span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+        <div className="ferramentas">
+          <Campo rotulo="Buscar motorista" type="search" value={busca} onChange={(e) => setBusca(e.target.value)} />
+          <Link className="botao" to="/motoristas/novo">Cadastrar motorista</Link>
+        </div>
+        {carregando ? <Carregando /> : !achados.length && !erro ? (
+          <p className="vazio">{itens.length ? 'Nenhum motorista com esse nome, matrícula ou e-mail.' : 'Nenhum motorista cadastrado.'}</p>
+        ) : (
+          <>
+            {semAcesso.length > 0 && <Grupo titulo="Sem acesso" pessoas={semAcesso} destaque />}
+            {ativos.length > 0 && <Grupo titulo="Com acesso" pessoas={ativos} />}
+          </>
         )}
       </main>
     </>
+  )
+}
+
+function Grupo({ titulo, pessoas, destaque }: { titulo: string; pessoas: Item<Usuario>[]; destaque?: boolean }) {
+  return (
+    <section className={destaque ? 'grupo destaque' : 'grupo'}>
+      <h2>{titulo} <span>{pessoas.length}</span></h2>
+      <ul>
+        {pessoas.map((m) => (
+          <li key={m.id}>
+            <Link to={`/motoristas/${m.id}`} className="pessoa">
+              <strong>{m.nome}</strong>
+              <span>{m.matricula ? `Matrícula ${m.matricula}` : 'Sem matrícula'}</span>
+              <span className="email">{m.email}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 
@@ -94,7 +117,7 @@ export function Motorista() {
               <Erro>{rotas.erro}</Erro>
               {rotas.carregando ? <Carregando /> : !rotas.itens.length && !rotas.erro
                 ? <p className="vazio">Nenhuma rota nos últimos {DIAS_OFFLINE} dias.</p>
-                : <ul className="lista">{rotas.itens.map((r) => <CartaoRotaComBusca key={r.id} rota={r} />)}</ul>}
+                : <ul className="historico">{rotas.itens.map((r) => <LinhaRotaComBusca key={r.id} rota={r} />)}</ul>}
             </>
           )}
         </section>

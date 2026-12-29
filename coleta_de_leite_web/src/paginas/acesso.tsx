@@ -1,17 +1,22 @@
 import { createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithEmailAndPassword, type User } from 'firebase/auth'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { BotaoSair, Campo, Erro } from '../componentes'
+import { Caminhao } from '../Caminhao'
+import { BotaoSair, Campo, Erro, useTitulo } from '../componentes'
 import { criarPerfil } from '../dados'
 import { auth, mensagemDeErro } from '../firebase'
 
 function Moldura({ titulo, children }: { titulo: string; children: ReactNode }) {
+  useTitulo(titulo)
   return (
-    <main className="acesso">
-      <img src="/icone-512.png" alt="Elite Leitera" width="168" height="168" />
-      <h1>{titulo}</h1>
-      {children}
-    </main>
+    <div className="acesso">
+      <div className="acesso-cena">
+        <img src="/icone-192.png" alt="Elite Leitera" width="88" height="88" />
+        <h1>{titulo}</h1>
+        <Caminhao percentual={62} />
+      </div>
+      <main>{children}</main>
+    </div>
   )
 }
 
@@ -55,7 +60,7 @@ export function Entrar() {
         <Erro>{erro}</Erro>
         {aviso && <p role="status" className="aviso">{aviso}</p>}
         <button className="botao" disabled={ocupado}>Entrar</button>
-        <button type="button" className="botao secundario" disabled={ocupado} onClick={redefinir}>Esqueci a senha</button>
+        <button type="button" className="botao discreto" disabled={ocupado} onClick={redefinir}>Esqueci a senha</button>
       </form>
       <p>Ainda não tem conta? <Link to="/cadastro">Cadastre-se</Link></p>
       {suporte && <p><a href={`mailto:${suporte}`}>Pedir ajuda por e-mail</a></p>}

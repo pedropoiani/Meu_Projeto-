@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { dataBr, dataLocal, diasAtras, lerDecimal, lerInteiro, resumir } from './dominio'
+import { dataBr, dataLocal, diaEMes, diasAtras, lerDecimal, lerInteiro, resumir } from './dominio'
 
 test('soma só o leite aprovado', () => {
   expect(
@@ -20,6 +20,7 @@ test('datas usam o dia do aparelho', () => {
   expect(dataLocal(new Date(2026, 0, 5, 23, 59))).toBe('2026-01-05')
   expect(dataLocal(diasAtras(10, new Date(2026, 0, 5)))).toBe('2025-12-26')
   expect(dataBr('2026-01-05')).toBe('05/01/2026')
+  expect(diaEMes('2026-12-05')).toEqual({ dia: '05', mes: 'dez' })
 })
 
 test('lê números digitados no padrão brasileiro', () => {

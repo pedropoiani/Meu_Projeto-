@@ -73,6 +73,12 @@ export const dataBr = (iso: string) => iso.split('-').reverse().join('/')
 
 export const numero = (n: number) => n.toLocaleString('pt-BR')
 
+/** Ex.: { dia: '05', mes: 'jan' } */
+export function diaEMes(iso: string) {
+  const [, mes, dia] = iso.split('-')
+  return { dia, mes: 'jan fev mar abr mai jun jul ago set out nov dez'.split(' ')[Number(mes) - 1] }
+}
+
 /** Aceita vírgula ou ponto como separador decimal. */
 export function lerDecimal(texto: string) {
   const t = texto.trim().replace(',', '.')

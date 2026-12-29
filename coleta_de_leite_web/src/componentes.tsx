@@ -1,5 +1,5 @@
 import { signOut } from 'firebase/auth'
-import { useEffect, useId, useRef, useState, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
+import { useEffect, useId, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import { limparErroDeEnvio, ouvirEnvios } from './dados'
@@ -47,17 +47,27 @@ export function AvisoDeAtualizacao() {
   )
 }
 
-export function Topo({ titulo, voltar, acoes }: { titulo: string; voltar?: string; acoes?: ReactNode }) {
+export function useTitulo(titulo: string) {
   useEffect(() => { document.title = `${titulo} | Coleta de Leite` }, [titulo])
+}
+
+export function Voltar({ para }: { para: string }) {
+  return (
+    <Link to={para} className="voltar" aria-label="Voltar">
+      <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" /></svg>
+    </Link>
+  )
+}
+
+export function Topo({ titulo, voltar, acoes }: { titulo: string; voltar?: string; acoes?: ReactNode }) {
+  useTitulo(titulo)
   return (
     <header className="topo">
-      {voltar && (
-        <Link to={voltar} className="voltar" aria-label="Voltar">
-          <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
-        </Link>
-      )}
+      <div className="topo-linha">
+        {voltar ? <Voltar para={voltar} /> : <img src="/icone-192.png" alt="" width="44" height="44" />}
+        {acoes}
+      </div>
       <h1>{titulo}</h1>
-      {acoes}
     </header>
   )
 }
@@ -102,56 +112,72 @@ export function Confirmar(p: {
   )
 }
 
-export function Campo({ rotulo, erro, dica, ...props }: { rotulo: string; erro?: string; dica?: string } & InputHTMLAttributes<HTMLInputElement>) {
+export function Campo({ rotulo, erro, dica, unidade, ...props }: { rotulo: string; erro?: string; dica?: string; unidade?: string } & InputHTMLAttributes<HTMLInputElement>) {
   const id = useId()
   return (
     <div className="campo">
       <label htmlFor={id}>{rotulo}</label>
-      <input id={id} {...props} aria-invalid={!!erro} aria-describedby={erro || dica ? `${id}-d` : undefined} />
+      <div className="entrada">
+        <input id={id} {...props} aria-invalid={!!erro} aria-describedby={erro || dica ? `${id}-d` : undefined} />
+        {unidade && <span aria-hidden>{unidade}</span>}
+      </div>
       {(erro || dica) && <p id={`${id}-d`} className={erro ? 'erro' : 'dica'}>{erro || dica}</p>}
     </div>
   )
 }
 
-export function Escolha({ rotulo, erro, opcoes, ...props }: { rotulo: string; erro?: string; opcoes: readonly string[] } & SelectHTMLAttributes<HTMLSelectElement>) {
+/** Escolha única com botões grandes, para acertar com um toque. */
+export function Opcoes({ rotulo, erro, opcoes, valor, mudar, className = '' }: {
+  rotulo: string; erro?: string; valor: string; mudar: (v: string) => void; className?: string
+  opcoes: readonly (string | { valor: string; texto: string; classe?: string })[]
+}) {
   const id = useId()
   return (
-    <div className="campo">
-      <label htmlFor={id}>{rotulo}</label>
-      <select id={id} {...props} aria-invalid={!!erro} aria-describedby={erro ? `${id}-d` : undefined}>
-        <option value="" disabled>Escolha</option>
-        {opcoes.map((o) => <option key={o}>{o}</option>)}
-      </select>
-      {erro && <p id={`${id}-d`} className="erro">{erro}</p>}
-    </div>
-  )
-}
-
-/** O tanque do caminhão, enchendo conforme o leite aprovado entra. */
-export function Tanque({ capacidade, coletas, grande }: { capacidade: number; coletas: Coleta[]; grande?: boolean }) {
-  const r = resumir(capacidade, coletas)
-  const livre = r.excesso
-    ? `${numero(r.excesso)} L acima da capacidade`
-    : `${numero(r.livre)} L livres`
-  return (
-    <div className={`tanque-area ${grande ? 'grande' : ''} ${r.excesso ? 'cheio' : ''}`}>
-      <div className="tanque" role="img" aria-label={`Tanque com ${numero(r.litros)} de ${numero(capacidade)} litros`}>
-        <div className="leite" style={{ width: `${r.percentual}%` }} />
-        <i /><i /><i />
+    <fieldset className={`opcoes ${className}`} aria-describedby={erro ? `${id}-d` : undefined}>
+      <legend>{rotulo}</legend>
+      <div>
+        {opcoes.map((o) => {
+          const { valor: v, texto, classe } = typeof o === 'string' ? { valor: o, texto: o, classe: '' } : o
+          return (
+            <label key={v} className={classe}>
+              <input type="radio" name={id} value={v} checked={valor === v} aria-invalid={!!erro} onChange={() => mudar(v)} />
+              <span>{texto}</span>
+            </label>
+          )
+        })}
       </div>
-      <p className="tanque-texto">
-        <strong>{numero(r.litros)} L</strong>
-        <span>{livre}</span>
-      </p>
-      {grande && (
-        <p className="tanque-detalhe">
-          Caminhão de {numero(capacidade)} L, com leite de {r.produtores} {r.produtores === 1 ? 'produtor' : 'produtores'}
-        </p>
-      )}
+      {erro && <p id={`${id}-d`} className="erro">{erro}</p>}
+    </fieldset>
+  )
+}
+
+/** Quanto do caminhão já está ocupado, em uma linha. Usado nas listas. */
+export function Carga({ capacidade, coletas }: { capacidade: number; coletas: Coleta[] }) {
+  const r = resumir(capacidade, coletas)
+  return (
+    <div className={`carga ${r.excesso ? 'excedida' : ''}`} role="img"
+      aria-label={`${numero(r.litros)} de ${numero(capacidade)} litros`}>
+      <span style={{ width: `${r.percentual}%` }} />
     </div>
   )
 }
 
-export const Pendente = () => <span className="selo pendente">Aguardando envio</span>
+/** Números da carga ao lado do caminhão. */
+export function ResumoDaCarga({ capacidade, coletas }: { capacidade: number; coletas: Coleta[] }) {
+  const r = resumir(capacidade, coletas)
+  return (
+    <div className="resumo">
+      <p className="litros">{numero(r.litros)} L</p>
+      {r.excesso
+        ? <p className="excesso">{numero(r.excesso)} L acima da capacidade</p>
+        : <p>{numero(r.livre)} L livres</p>}
+    </div>
+  )
+}
+
+const NuvemPendente = () => (
+  <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><path d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 9.6 4.25 4.25 0 0 0 7 18zM12 16V9.5m-2.7 2.7L12 9.5l2.7 2.7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+)
+export const Pendente = () => <span className="selo pendente"><NuvemPendente />Aguardando envio</span>
 export const Carregando = () => <p className="vazio">Carregando…</p>
 export const Erro = ({ children }: { children: ReactNode }) => children ? <p className="erro-geral" role="alert">{children}</p> : null

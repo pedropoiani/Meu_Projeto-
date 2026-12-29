@@ -9,7 +9,7 @@ export default defineConfig({
       // "prompt": quem está preenchendo uma coleta não perde a tela por causa de uma atualização.
       registerType: 'prompt',
       includeAssets: ['apple-touch-icon.png'],
-      workbox: { globPatterns: ['**/*.{js,css,html,png,woff2}'], navigateFallback: '/index.html' },
+      workbox: { globPatterns: ['**/*.{js,css,html,png}', '**/archivo-latin-wdth-normal*.woff2'], navigateFallback: '/index.html' },
       manifest: {
         name: 'Elite Leitera: coleta de leite',
         short_name: 'Coleta de Leite',
@@ -17,8 +17,8 @@ export default defineConfig({
         lang: 'pt-BR',
         start_url: '/',
         display: 'standalone',
-        background_color: '#1e2a4a',
-        theme_color: '#1e2a4a',
+        background_color: '#173a94',
+        theme_color: '#173a94',
         icons: [
           { src: '/icone-192.png', sizes: '192x192', type: 'image/png' },
           { src: '/icone-512.png', sizes: '512x512', type: 'image/png' },
