@@ -42,7 +42,7 @@ export function ListaDeRotas({ uid }: { uid: string }) {
           <>
             <h1>Nenhuma rota hoje</h1>
             <p>Informe o caminhão e comece a coletar.</p>
-            <Caminhao percentual={0} />
+            <Caminhao chave="vazio" percentual={0} />
             <div className="cena-acoes"><Link className="botao claro" to="/rotas/nova">Iniciar rota</Link></div>
           </>
         )}
@@ -67,7 +67,7 @@ function Cena({ rota, coletas }: { rota: Rota; coletas: Coleta[] }) {
   const r = resumir(rota.capacidade, coletas)
   return (
     <>
-      <Caminhao percentual={r.percentual} excedido={r.excesso > 0} />
+      <Caminhao key={rota.id} chave={rota.id} percentual={r.percentual} excedido={r.excesso > 0} />
       <ResumoDaCarga capacidade={rota.capacidade} coletas={coletas} />
     </>
   )

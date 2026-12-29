@@ -13,7 +13,7 @@ function Moldura({ titulo, children }: { titulo: string; children: ReactNode }) 
       <div className="acesso-cena">
         <img src="/icone-192.png" alt="Elite Leitera" width="88" height="88" />
         <h1>{titulo}</h1>
-        <Caminhao percentual={62} />
+        <Caminhao chave="acesso" percentual={62} />
       </div>
       <main>{children}</main>
     </div>
