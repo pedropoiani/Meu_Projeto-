@@ -8,6 +8,15 @@ export const TEMPERATURAS = [
   'Sem energia',
 ]
 
+/** '4,5°C' -> '4°C': o botão inteiro que corresponde à temperatura. */
+export const temperaturaInteira = (t: string) => t.replace(/,\d/, '')
+
+/** De '4°C' a '4,9°C' para qualquer temperatura de 4 graus; vazio quando não há número a quebrar. */
+export function decimosDe(t: string) {
+  const grau = /^(\d+)(,\d)?°C$/.exec(t)?.[1]
+  return grau ? Array.from({ length: 10 }, (_, i) => (i ? `${grau},${i}°C` : `${grau}°C`)) : []
+}
+
 export interface Usuario {
   id: string
   nome: string

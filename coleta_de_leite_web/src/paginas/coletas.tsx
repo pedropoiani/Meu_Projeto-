@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Campo, Carregando, Confirmar, Opcoes, Pendente, Topo } from '../componentes'
 import { criarColeta, excluirColeta, refColeta, retificarColeta, useDocumento } from '../dados'
-import { ALIZAROL, TEMPERATURAS, lerDecimal, lerInteiro, numero, resumir, type Coleta, type Rota } from '../dominio'
+import { ALIZAROL, TEMPERATURAS, decimosDe, lerDecimal, lerInteiro, numero, resumir, temperaturaInteira, type Coleta, type Rota } from '../dominio'
 import { useDadosMotorista } from '../sessao'
 import { NaoEncontrado } from './rotas'
 
@@ -107,6 +107,7 @@ export function ColetaForm() {
     erro: tentou ? erros[k] : '',
     mudar: (v: string) => setD({ ...d, [k]: v }),
   })
+  const decimos = decimosDe(d.temperatura)
   const rota = rotas.find((r) => r.id === (retificando ? item!.rotaId : id))
   const previsao = prever(rota, coletas.filter((c) => c.rotaId === rota?.id && c.id !== item?.id), litros, d.alizarol)
   const salvar = (e: FormEvent<HTMLFormElement>) => {
@@ -140,8 +141,12 @@ export function ColetaForm() {
             { valor: ALIZAROL[0], texto: 'Aprovado', classe: 'sim' },
             { valor: ALIZAROL[1], texto: 'Não aprovado', classe: 'nao' },
           ]} />
-          <Opcoes className="temperaturas" rotulo="Temperatura do leite" {...escolha('temperatura')}
+          <Opcoes className="temperaturas" rotulo="Temperatura do leite" {...escolha('temperatura')} valor={temperaturaInteira(d.temperatura)}
             opcoes={TEMPERATURAS.map((t) => ({ valor: t, texto: t.replace('°C', '°').replace('Maior que', 'Mais de'), classe: t.length > 5 ? 'larga' : '' }))} />
+          {decimos.length > 0 && (
+            <Opcoes className="temperaturas decimos" rotulo="Temperatura quebrada, se precisar" {...escolha('temperatura')}
+              opcoes={decimos.map((t, i) => ({ valor: t, texto: i ? t.replace('C', '') : t.replace('°C', ',0°') }))} />
+          )}
           <div>
             <Campo rotulo="Litros" unidade="L" className="grande" inputMode="numeric" maxLength={5} {...campo('litros')} />
             {previsao && <p className={`previsao ${previsao.alerta ? 'alerta' : ''}`} role="status">{previsao.texto}</p>}
