@@ -1,7 +1,7 @@
 import {
-  Timestamp, collection, deleteDoc, doc, getDocs, onSnapshot, orderBy, query, setDoc, updateDoc,
+  Timestamp, collection, deleteDoc, doc, documentId, getDocs, getDocsFromServer, limit, onSnapshot, orderBy, query, setDoc, updateDoc,
   waitForPendingWrites, where, writeBatch,
-  type DocumentReference, type Query,
+  type DocumentReference, type DocumentSnapshot, type Query,
 } from 'firebase/firestore'
 import { useEffect, useRef, useState } from 'react'
 import { dataLocal, diasAtras, type Coleta, type Rota, type Usuario } from './dominio'
@@ -14,15 +14,22 @@ export type Item<T> = T & { pendente: boolean }
 
 // ---------- leitura ----------
 
+/** Registros vistos com envio pendente, para conferir no servidor depois do envio. */
+const aConferir = new Set<string>()
+const anotar = (d: DocumentSnapshot) => { if (d.metadata.hasPendingWrites) aConferir.add(d.ref.path) }
+
 export function useLista<T>(chave: string | null, criar: () => Query) {
   const [estado, setEstado] = useState<{ chave: string | null; itens: Item<T>[]; erro: string }>()
   useEffect(() => {
     if (!chave) return
     return onSnapshot(criar(), { includeMetadataChanges: true },
-      (s) => setEstado({
-        chave, erro: '',
-        itens: s.docs.map((d) => ({ ...(d.data() as T), id: d.id, pendente: d.metadata.hasPendingWrites })),
-      }),
+      (s) => {
+        s.docs.forEach(anotar)
+        setEstado({
+          chave, erro: '',
+          itens: s.docs.map((d) => ({ ...(d.data() as T), id: d.id, pendente: d.metadata.hasPendingWrites })),
+        })
+      },
       (e) => setEstado({ chave, itens: [], erro: mensagemDeErro(e) }))
     // "criar" muda a cada render; quem identifica a consulta é "chave".
   }, [chave])
@@ -42,6 +49,7 @@ export function useDocumento<T>(ref: DocumentReference | null) {
     const parar = onSnapshot(doc(db, caminho), { includeMetadataChanges: true },
       (d) => {
         const { fromCache, hasPendingWrites } = d.metadata
+        anotar(d)
         if (d.exists()) visto.current = caminho
         else if (!fromCache && visto.current === caminho) {
           // Ao enviar um registro criado sem internet, o servidor pode responder "não existe" um
@@ -101,11 +109,41 @@ const ouvintes = new Set<Ouvinte>()
 const avisar = () => ouvintes.forEach((o) => o({ enviando, erro: erroDeEnvio }))
 let rodada = 0
 
+/**
+ * Lê do servidor o que acabou de ser enviado. Se a escuta de uma tela responder no mesmo instante
+ * do envio, ela pode se dar por atualizada sem o registro novo, e nem recarregar a página resolve.
+ * Uma consulta nova traz o registro para o aparelho e corrige todas as telas.
+ */
+async function conferirNoServidor() {
+  const uid = auth.currentUser?.uid
+  if (!uid) return
+  for (let tentativa = 0; tentativa < 4 && aConferir.size; tentativa++) {
+    if (tentativa) await new Promise((r) => setTimeout(r, 500 * tentativa))
+    for (const colecao of [rotas, coletas]) {
+      const caminhos = [...aConferir].filter((c) => c.startsWith(`${colecao.path}/`))
+      // Limite do Firestore: 30 valores em um "in".
+      for (let i = 0; i < caminhos.length; i += 30) {
+        const ids = caminhos.slice(i, i + 30).map((c) => c.split('/')[1])
+        try {
+          const achados = await getDocsFromServer(query(colecao, where('motoristaId', '==', uid),
+            where(documentId(), 'in', ids),
+            // O limite não corta nada: só torna cada tentativa uma consulta diferente, porque
+            // repetir a mesma continuaria da resposta anterior.
+            limit(30 + tentativa)))
+          achados.forEach((d) => { aConferir.delete(d.ref.path) })
+        } catch { return /* sem sinal de novo: confere no próximo envio */ }
+      }
+    }
+  }
+  // O que sobrou foi recusado ou excluído depois de enviado.
+  aConferir.clear()
+}
+
 export function conferirEnvios() {
   const minha = ++rodada
   enviando = true
   avisar()
-  waitForPendingWrites(db).then(
+  waitForPendingWrites(db).then(conferirNoServidor).then(
     () => { if (minha === rodada) { enviando = false; avisar() } },
     () => { /* a troca de usuário cancela a espera; a próxima sessão confere de novo */ },
   )
