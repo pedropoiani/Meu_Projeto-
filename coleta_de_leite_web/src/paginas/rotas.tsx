@@ -28,7 +28,7 @@ export function ListaDeRotas({ uid }: { uid: string }) {
         </div>
         {carregando ? <Carregando /> : atual ? (
           <>
-            <Link to={`/rotas/${atual.id}`} className="cena-rota">
+            <Link to={`/rotas/${atual.id}`} className="cena-rota" draggable={false}>
               <h1>{atual.nome}</h1>
               <p>{atual.tipo}, hoje</p>
               <Cena rota={atual} coletas={daRota(atual)} />

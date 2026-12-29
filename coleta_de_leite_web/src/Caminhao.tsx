@@ -1,15 +1,92 @@
-import { useEffect, useId, useRef, type PointerEvent } from 'react'
-import { agitacao, alturaEm, criarLeite, mover, tocar } from './leite'
+import { useEffect, useId, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
+import { alturaEm } from './leite'
+import type { Palco } from './palco3d'
+import { ALTURA, BOCAL, LARGURA, conduzir, superficieEm, type Viagem } from './viagem'
+
+interface Props { percentual: number; excedido?: boolean; chave: string }
+type Controle = ReturnType<typeof conduzir>
+
+/** Quanto o caminhão gira ao arrastar o dedo. */
+const GIRO_MAXIMO = 0.9
+let sem3d = false
+
+/** O caminhão da marca, com o tanque aberto para ver o leite. Só ilustra: os números vão em texto. */
+export function Caminhao(props: Props) {
+  const [desenho, setDesenho] = useState(sem3d)
+  return desenho ? <Caminhao2D {...props} /> : <Caminhao3D {...props} aoFalhar={() => { sem3d = true; setDesenho(true) }} />
+}
+
+function Caminhao3D({ percentual, excedido = false, chave, aoFalhar }: Props & { aoFalhar: () => void }) {
+  const raiz = useRef<HTMLDivElement>(null)
+  const palco = useRef<Palco>(undefined)
+  const controle = useRef<Controle>(undefined)
+  const atual = useRef({ percentual, excedido, aoFalhar })
+  const dedo = useRef({ giro: 0, inicio: 0, giroInicial: 0, ativo: false, arrastou: false })
+
+  useEffect(() => {
+    atual.current = { percentual, excedido, aoFalhar }
+  })
+  useEffect(() => { controle.current?.encherAte(percentual) }, [percentual])
+
+  useEffect(() => {
+    const el = raiz.current!
+    let saiu = false
+    let tamanho: ResizeObserver | undefined
+    // Carrega à parte para não atrasar a abertura do app.
+    import('./palco3d').then((m) => m.abrirPalco()).then((p) => {
+      if (saiu) return
+      palco.current = p
+      el.append(p.canvas)
+      p.ajustar(el.clientWidth, el.clientHeight)
+      controle.current = conduzir(el, chave, atual.current.percentual, (v, dt) => {
+        const d = dedo.current
+        if (!d.ativo) d.giro *= Math.exp(-1.6 * dt)
+        p.desenhar(v, dt, d.giro, atual.current.excedido)
+      })
+      tamanho = new ResizeObserver(() => { p.ajustar(el.clientWidth, el.clientHeight); controle.current?.acordar() })
+      tamanho.observe(el)
+    }).catch(() => { if (!saiu) atual.current.aoFalhar() })
+    return () => {
+      saiu = true
+      tamanho?.disconnect()
+      controle.current?.encerrar()
+      controle.current = undefined
+      if (palco.current?.canvas.parentNode === el) palco.current.canvas.remove()
+    }
+  }, [chave])
+
+  const mexer = (e: PointerEvent, forca: number) => {
+    const r = raiz.current!.getBoundingClientRect()
+    const x = palco.current?.noTanque((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height)
+    if (x != null) controle.current?.tocar(x, forca)
+  }
+  const soltar = () => { dedo.current.ativo = false }
+  return (
+    <div ref={raiz} className="caminhao em-3d" aria-hidden draggable={false}
+      onDragStart={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        dedo.current = { ...dedo.current, ativo: true, arrastou: false, inicio: e.clientX, giroInicial: dedo.current.giro }
+        mexer(e, -95)
+      }}
+      onPointerMove={(e) => {
+        const d = dedo.current
+        if (!d.ativo) return
+        const andou = e.clientX - d.inicio
+        if (!d.arrastou && Math.abs(andou) > 8) { d.arrastou = true; e.currentTarget.setPointerCapture(e.pointerId) }
+        if (!d.arrastou) return
+        d.giro = Math.max(-GIRO_MAXIMO, Math.min(GIRO_MAXIMO, d.giroInicial + andou * 0.006))
+        controle.current?.acordar()
+      }}
+      onPointerUp={soltar} onPointerCancel={soltar}
+      // Arrastar gira; só o toque simples abre a rota.
+      onClickCapture={(e: MouseEvent) => { if (dedo.current.arrastou) { e.preventDefault(); e.stopPropagation() } }} />
+  )
+}
 
 const X = 16
-const LARGURA = 248
 const TOPO = 40
-const ALTURA = 84
 const PONTOS = 32
-const BOCAL = 0.504 // tampa do meio, onde o leite entra
 const RODAS = [52, 88, 224, 260, 356]
-/** Depois disso o caminhão encosta: animação parada não gasta bateria. */
-const SEGUNDOS_RODANDO = 25
 
 /** Repete a cada 400 unidades, para rolar sem emenda. */
 const COLINAS = `M0 162${Array.from({ length: 81 }, (_, i) => {
@@ -17,33 +94,26 @@ const COLINAS = `M0 162${Array.from({ length: 81 }, (_, i) => {
   return `L${i * 10} ${(74 - 16 * Math.sin(a) - 11 * Math.sin(2 * a + 1)).toFixed(1)}`
 }).join('')}V162Z`
 
-/** Último nível mostrado de cada rota, para o leite subir a partir dele quando entra uma coleta. */
-const niveis = new Map<string, number>()
-
-const semMovimento = () => matchMedia('(prefers-reduced-motion: reduce)').matches
-
-function superficie(nivel: number, altura: (x: number) => number) {
-  const base = TOPO + ALTURA * (1 - nivel / 100)
-  // Perto de vazio ou de cheio a onda diminui, para não mostrar leite que não existe.
-  const folga = Math.min(1, nivel / 25, (104 - nivel) / 20)
-  let d = `M${X} ${TOPO + ALTURA + 4}`
+function superficie(altura: (x: number) => number) {
+  const chao = TOPO + ALTURA
+  let d = `M${X} ${chao + 4}`
   for (let i = 0; i <= PONTOS; i++) {
     const x = i / PONTOS
-    d += `L${(X + x * LARGURA).toFixed(1)} ${(base - altura(x) * folga).toFixed(2)}`
+    d += `L${(X + x * LARGURA).toFixed(1)} ${(chao - altura(x)).toFixed(2)}`
   }
-  return `${d}V${TOPO + ALTURA + 4}Z`
+  return `${d}V${chao + 4}Z`
 }
 
-/** O caminhão da marca, com o tanque aberto para ver o leite. Só ilustra: os números vão em texto. */
-export function Caminhao({ percentual, excedido, chave }: { percentual: number; excedido?: boolean; chave: string }) {
+/** Desenho para aparelhos que não abrem 3D. */
+function Caminhao2D({ percentual, excedido, chave }: Props) {
   const id = useId()
   const svg = useRef<SVGSVGElement>(null)
   const alvo = useRef(percentual)
-  const controle = useRef<{ acordar: () => void; tocar: (x: number, forca: number) => void }>(undefined)
+  const controle = useRef<Controle>(undefined)
 
   useEffect(() => {
     alvo.current = percentual
-    controle.current?.acordar()
+    controle.current?.encherAte(percentual)
   }, [percentual])
 
   useEffect(() => {
@@ -52,128 +122,32 @@ export function Caminhao({ percentual, excedido, chave }: { percentual: number; 
     const frente = parte('frente'), fundo = parte('fundo'), jato = parte('jato'), corpo = parte('corpo')
     const estrada = parte('estrada'), colinas = parte('colinas'), postes = parte('postes')
     const rodas = [...raiz.querySelectorAll<SVGElement>('[data-p="roda"]')]
+    const gotas = [...raiz.querySelectorAll<SVGElement>('[data-p="gota"]')]
 
-    const leite = criarLeite()
-    let nivel = niveis.get(chave) ?? 0
-    let quadro = 0, antes = 0, relogio = 0, parar = SEGUNDOS_RODANDO
-    let velocidade = 0, distancia = 0, solavanco = 0, proximo = 1, celular = 0, visivel = true
-
-    const gotas = [...raiz.querySelectorAll<SVGElement>('[data-p="gota"]')].map((el) => ({ el, x: 0, y: 0, vx: 0, vy: 0, viva: false }))
-    const alturaDoLeite = (x: number) => TOPO + ALTURA * (1 - nivel / 100) - alturaEm(leite, x)
-    const respingar = (x: number, quantas: number) => {
-      if (nivel < 3 || nivel > 92) return
-      for (const g of gotas.filter((g) => !g.viva).slice(0, quantas)) {
-        Object.assign(g, { viva: true, x: X + x * LARGURA, y: alturaDoLeite(x) - 2, vx: (Math.random() - 0.5) * 80, vy: -45 - Math.random() * 50 })
-      }
-    }
-    const moverGotas = (dt: number) => {
-      for (const g of gotas) {
-        if (g.viva) {
-          g.vy += 210 * dt
-          g.x += g.vx * dt
-          g.y += g.vy * dt
-          const x = (g.x - X) / LARGURA
-          if (g.vy > 0 && g.y > alturaDoLeite(x)) {
-            g.viva = false
-            tocar(leite, x, -7)
-          }
-        }
-        g.el.setAttribute('opacity', g.viva ? '1' : '0')
-        g.el.setAttribute('transform', `translate(${g.x.toFixed(1)} ${g.y.toFixed(1)})`)
-      }
-    }
-
-    const desenhar = () => {
-      const onda = (x: number) => alturaEm(leite, x) + Math.sin(x * 26 - relogio * 6) * velocidade
-      frente.setAttribute('d', superficie(nivel, onda))
+    const desenhar = (v: Viagem) => {
+      const { distancia, relogio } = v
+      const base = (ALTURA * v.nivel) / 100
+      const folga = Math.min(1, v.nivel / 25, (104 - v.nivel) / 20)
+      frente.setAttribute('d', superficie((x) => superficieEm(v, x)))
       // A borda de trás do tanque, vista um pouco acima, dá profundidade ao líquido.
-      fundo.setAttribute('d', superficie(nivel, (x) => 5 - alturaEm(leite, x) * 0.45 + Math.sin(x * 18 + relogio * 4) * velocidade))
-      corpo.setAttribute('transform', `translate(0 ${solavanco.toFixed(2)})`)
+      fundo.setAttribute('d', superficie((x) => base + (5 - alturaEm(v.leite, x) * 0.45 + Math.sin(x * 18 + relogio * 4) * v.velocidade) * folga))
+      corpo.setAttribute('transform', `translate(0 ${v.solavanco.toFixed(2)})`)
       rodas.forEach((r) => r.setAttribute('transform', `rotate(${((distancia / 17) * 57.3 % 360).toFixed(1)})`))
       estrada.setAttribute('transform', `translate(${(-distancia % 60).toFixed(1)} 0)`)
       postes.setAttribute('transform', `translate(${(-(distancia * 0.45) % 130).toFixed(1)} 0)`)
       colinas.setAttribute('transform', `translate(${(-(distancia * 0.12) % 400).toFixed(1)} 0)`)
+      const largura = 7 + Math.sin(relogio * 31) * 0.9
+      const cx = X + LARGURA * BOCAL
+      jato.setAttribute('d', `M${cx - 5} 0L${cx - largura / 2} ${TOPO + ALTURA - base + 6}h${largura}L${cx + 5} 0Z`)
+      jato.setAttribute('opacity', v.enchendo ? '1' : '0')
+      v.gotas.forEach((g, i) => {
+        gotas[i].setAttribute('opacity', g.viva ? '1' : '0')
+        gotas[i].setAttribute('transform', `translate(${(X + g.x * LARGURA).toFixed(1)} ${(TOPO + ALTURA - g.y).toFixed(1)})`)
+      })
     }
 
-    const passo = (agora: number) => {
-      const dt = Math.min((agora - antes) / 1000 || 0, 0.05)
-      antes = agora
-      relogio += dt
-
-      const falta = alvo.current - nivel
-      const enchendo = falta > 0.4
-      nivel += Math.sign(falta) * Math.min(Math.abs(falta), Math.max(Math.abs(falta) * 2.2, 6) * dt)
-      niveis.set(chave, nivel)
-      if (enchendo) {
-        // O jato bate na superfície e espalha ondas a partir do bocal.
-        parar = relogio + SEGUNDOS_RODANDO
-        tocar(leite, BOCAL, (Math.random() - 0.62) * 900 * dt)
-        if (Math.random() < dt * 14) respingar(BOCAL, 1)
-        const y = TOPO + ALTURA * (1 - nivel / 100)
-        const largura = 7 + Math.sin(relogio * 31) * 0.9
-        const cx = X + LARGURA * BOCAL
-        jato.setAttribute('d', `M${cx - 5} 0L${cx - largura / 2} ${y + 6}h${largura}L${cx + 5} 0Z`)
-      }
-      jato.setAttribute('opacity', enchendo ? '1' : '0')
-
-      // Só anda com o tanque servido; acelera, roda com pequenas variações e freia no fim.
-      const desejada = enchendo || relogio > parar || alvo.current <= 0 ? 0 : 1 + 0.32 * Math.sin(relogio * 1.7)
-      const mudanca = Math.max(-1.1 * dt, Math.min(0.75 * dt, desejada - velocidade))
-      velocidade += mudanca
-      distancia += velocidade * 95 * dt
-      proximo -= dt * velocidade
-      if (proximo < 0) {
-        proximo = 0.5 + Math.random() * 1.3
-        solavanco = 1.6
-        tocar(leite, Math.random(), 26 + Math.random() * 30)
-      }
-      solavanco *= Math.exp(-7 * dt)
-
-      moverGotas(dt)
-      mover(leite, dt, (dt ? mudanca / dt : 0) * 21 - celular)
-      desenhar()
-      const quieto = relogio > parar && velocidade < 0.001 && !enchendo && Math.abs(falta) < 0.01 && agitacao(leite) < 0.08 + Math.abs(celular)
-      quadro = visivel && !quieto ? requestAnimationFrame(passo) : 0
-    }
-
-    const acordar = () => {
-      if (semMovimento()) {
-        nivel = alvo.current
-        niveis.set(chave, nivel)
-        return desenhar()
-      }
-      parar = relogio + SEGUNDOS_RODANDO
-      if (!quadro && visivel) { antes = performance.now(); quadro = requestAnimationFrame(passo) }
-    }
-    controle.current = {
-      acordar,
-      tocar: (x, forca) => {
-        if (semMovimento()) return
-        tocar(leite, x, forca)
-        if (forca < -50) respingar(x, 4)
-        acordar()
-      },
-    }
-
-    // Fora da tela, para.
-    const observador = new IntersectionObserver(([e]) => {
-      const voltou = e.isIntersecting && !visivel
-      visivel = e.isIntersecting
-      if (voltou) acordar()
-    })
-    observador.observe(raiz)
-    // Onde o aparelho libera o sensor sem pedir permissão (Android), o leite acompanha a inclinação.
-    const inclinar = (e: DeviceOrientationEvent) => { celular = Math.max(-12, Math.min(12, (e.gamma ?? 0) * 0.4)) }
-    addEventListener('deviceorientation', inclinar)
-
-    desenhar()
-    acordar()
-    return () => {
-      cancelAnimationFrame(quadro)
-      observador.disconnect()
-      removeEventListener('deviceorientation', inclinar)
-      controle.current = undefined
-    }
+    controle.current = conduzir(raiz, chave, alvo.current, desenhar)
+    return () => { controle.current?.encerrar(); controle.current = undefined }
   }, [chave])
 
   const mexer = (forca: number) => (e: PointerEvent) => {
