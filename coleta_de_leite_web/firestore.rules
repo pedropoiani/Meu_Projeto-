@@ -1,0 +1,77 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function logado() { return request.auth != null; }
+    function eu() { return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data; }
+    function admin() { return logado() && eu().papel == 'admin' && eu().ativo == true; }
+    function motorista() { return logado() && eu().papel == 'motorista' && eu().ativo == true; }
+    function texto(v, max) { return v is string && v.size() > 0 && v.size() <= max; }
+
+    match /usuarios/{uid} {
+      function perfilValido(d) {
+        return d.keys().hasOnly(['nome', 'email', 'matricula', 'papel', 'ativo', 'criadoEm'])
+          && texto(d.nome, 80) && texto(d.email, 200)
+          && d.matricula is string && d.matricula.size() <= 20
+          && d.papel == 'motorista' && d.ativo is bool && d.criadoEm is timestamp;
+      }
+      allow get: if logado() && (request.auth.uid == uid || admin());
+      allow list: if admin();
+      // Quem se cadastra sozinho entra inativo e espera a liberação do administrador.
+      // O primeiro administrador é criado pelo console do Firebase (ver README).
+      allow create: if logado() && perfilValido(request.resource.data) && (
+        (request.auth.uid == uid && request.resource.data.ativo == false
+          && request.resource.data.email == request.auth.token.email)
+        || admin());
+      allow update: if admin() && resource.data.papel == 'motorista'
+        && perfilValido(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nome', 'matricula', 'ativo']);
+    }
+
+    match /rotas/{id} {
+      function rotaValida(d) {
+        return d.keys().hasOnly(['motoristaId', 'nome', 'tipo', 'capacidade', 'data', 'criadoEm'])
+          && d.motoristaId == request.auth.uid
+          && texto(d.nome, 40)
+          && d.tipo in ['Rota Normal', 'Rota Extra', 'Rota Socorro']
+          && d.capacidade is int && d.capacidade > 0 && d.capacidade <= 99999
+          && d.data.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && d.criadoEm is timestamp;
+      }
+      // "resource == null": a rota criada offline pode ser consultada antes de o envio terminar.
+      allow get: if admin() || (motorista() && (resource == null || resource.data.motoristaId == request.auth.uid));
+      allow list: if admin() || (motorista() && resource.data.motoristaId == request.auth.uid);
+      allow create: if motorista() && rotaValida(request.resource.data);
+      allow update: if motorista() && resource.data.motoristaId == request.auth.uid
+        && rotaValida(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nome', 'tipo', 'capacidade']);
+      allow delete: if motorista() && (resource == null || resource.data.motoristaId == request.auth.uid);
+    }
+
+    match /coletas/{id} {
+      function coletaValida(d) {
+        return d.keys().hasOnly(['motoristaId', 'rotaId', 'produtor', 'litros', 'medida', 'temperatura',
+            'alizarol', 'amostra', 'compartimento', 'observacao', 'retificado', 'coletadoEm'])
+          && d.motoristaId == request.auth.uid
+          && texto(d.produtor, 60)
+          && d.litros is int && d.litros > 0 && d.litros <= 99999
+          && d.medida is number && d.medida >= 0
+          && texto(d.temperatura, 20)
+          && d.alizarol in ['Aprovado', 'Não Aprovado']
+          && texto(d.amostra, 10) && texto(d.compartimento, 10)
+          && d.observacao is string && d.observacao.size() <= 200
+          && d.retificado is bool && d.coletadoEm is timestamp;
+      }
+      allow get: if admin() || (motorista() && (resource == null || resource.data.motoristaId == request.auth.uid));
+      allow list: if admin() || (motorista() && resource.data.motoristaId == request.auth.uid);
+      allow create: if motorista() && coletaValida(request.resource.data)
+        && get(/databases/$(database)/documents/rotas/$(request.resource.data.rotaId)).data.motoristaId == request.auth.uid;
+      // Toda alteração é uma retificação: fica marcada e precisa de motivo.
+      allow update: if motorista() && resource.data.motoristaId == request.auth.uid
+        && coletaValida(request.resource.data)
+        && request.resource.data.retificado == true && request.resource.data.observacao.size() > 0
+        && request.resource.data.rotaId == resource.data.rotaId
+        && request.resource.data.coletadoEm == resource.data.coletadoEm;
+      allow delete: if motorista() && (resource == null || resource.data.motoristaId == request.auth.uid);
+    }
+  }
+}
